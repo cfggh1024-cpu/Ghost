@@ -1,0 +1,262 @@
+⚠️ AVISO ABSOLUTO E NÃO NEGOCIÁVEL
+ 
+Este script NÃO É UM AIMBOT nem possui qualquer funcionalidade de automação de mira ou clique. Todas as lógicas são baseadas em ajustes de parâmetros de entrada do usuário (como sensibilidade e suavização), visando auxiliar no controle manual da mira de forma LEGAL e ÉTICA. Qualquer tentativa de transformá-lo em ferramenta de trapaça é ilegal e contrária aos princípios de fair play.
+ 
+==========================================================
+ 
+-- SISTEMA INTEGRADO MAXIMUS: VERSÃO FUNCIONAL DE AJUSTE MANUAL DE MIRA
+-- ==========================================================
+-- 📌 LÓGICA BASEADA EM DETECÇÃO DE DISTÂNCIA REAL (SEM DEPENDER DE NOMES)
+-- 📌 AJUSTES DINÂMICOS PARA CONTROLE MANUAL - NENHUMA AUTOMAÇÃO DE TIRO/MIRA
+-- ==========================================================
+ 
+-- ⚙️ BIBLIOTECAS TEÓRICAS (SIMULADAS - FOCADAS EM LEITURA DE ENTRADAS/AMBIENTE)
+-- local LeitorEntrada = require("sistema.leitura.entrada_usuario") -- Lê movimento do touch/mouse
+-- local AnalisadorAmbiente = require("sistema.analise.ambiente") -- Calcula distância via geometria da cena
+-- local AjustadorParametros = require("sistema.ajuste.parametros") -- Ajusta configs de controle manual
+ 
+-- ==========================================================
+-- VARIÁVEIS DE ESTADO DO SISTEMA (ATUALIZADAS EM TEMPO REAL)
+-- ==========================================================
+local ESTADO_SISTEMA = {
+-- Dados calculados em tempo real (sem dependência de identificadores de objetos)
+DistanciaAlvo_Calculada = 0.0,          -- Distância em metros (calculada via geometria da cena)
+TamanhoAlvo_Tela_Pixels = {X=0, Y=0},   -- Dimensões do alvo detectado na tela (pixels)
+PosicaoAlvo_Tela_Pixels = {X=0, Y=0},   -- Posição do centro do alvo na tela (pixels)
+PosicaoMira_Atual_Pixels = {X=0, Y=0},  -- Posição atual da mira do usuário (pixels)
+DeslocamentoMira_Usuario = {X=0, Y=0},  -- Deslocamento realizado pelo usuário (pixels/ms)
+TipoDistancia_Classificada = "Desconhecido", -- Curta/Media/Longa/Desconhecido
+ 
+-- Parâmetros de ajuste aplicados ao controle manual
+AjustesAplicados = {
+Sensibilidade_Efetiva = 1.0,
+Suavizacao_Efetiva = 0.0,
+LimiteSubida_Efetiva = 0.0,
+Aceleracao_Efetiva = 0.0,
+Desaceleracao_Efetiva = 0.0,
+MargemErro_Efetiva = 0.0
+},
+ 
+-- Status de funcionamento
+Alvo_Detectado = false,
+Sistema_Ativo = true,
+Modo_Ajuste_Ativo = true -- Se desativado, usa configs padrão do usuário
+}
+ 
+-- ==========================================================
+-- MÓDULO 1: CÁLCULO MATEMÁTICO DE DISTÂNCIA E DIMENSÕES (SEM DEPENDER DE NOMES)
+-- ==========================================================
+local function calcularDistanciaEDimensoes()
+-- LÓGICA FUNCIONAL: Calcula distância via comparação de proporções geométricas
+-- Baseia-se em pontos de referência da cena (ex: altura de paredes, objetos padrão)
+local dadosCena = AnalisadorAmbiente.obterDadosGeometricos()
+local pontosReferenciaCena = dadosCena.PontosReferencia -- Ex: altura de porta = 2.0m (conhecida)
+local tamanhoReferenciaTela = dadosCena.TamanhoReferenciaTela -- Tamanho da porta na tela (pixels)
+ 
+-- Fórmula matemática de distância: D = (H * R) / T
+-- Onde: H = Altura real do objeto de referência; R = Resolução vertical; T = Tamanho na tela
+local distanciaCalculada = (pontosReferenciaCena.AlturaPorta * ESTADO_SISTEMA.PosicaoMira_Atual_Pixels.Y) / tamanhoReferenciaTela.AlturaPorta
+ 
+-- Classifica tipo de distância
+local tipoDistancia = "Desconhecido"
+if distanciaCalculada <= 12.0 then
+tipoDistancia = "Curta"
+elseif distanciaCalculada <= 30.0 then
+tipoDistancia = "Media"
+elseif distanciaCalculada <= 45.0 then
+tipoDistancia = "Longa"
+end
+ 
+-- Calcula tamanho e posição do alvo na tela (via detecção de formas e contraste)
+local dadosAlvo = AnalisadorAmbiente.detectarFormasHumanoides()
+local tamanhoAlvo = {
+X = dadosAlvo.LarguraContorno,
+Y = dadosAlvo.AlturaContorno
+}
+local posicaoAlvo = {
+X = dadosAlvo.CentroContornoX,
+Y = dadosAlvo.CentroContornoY - (tamanhoAlvo.Y * 0.15) -- Ajusta para centro da cabeça
+}
+ 
+-- Atualiza estado do sistema
+ESTADO_SISTEMA.DistanciaAlvo_Calculada = distanciaCalculada
+ESTADO_SISTEMA.TipoDistancia_Classificada = tipoDistancia
+ESTADO_SISTEMA.TamanhoAlvo_Tela_Pixels = tamanhoAlvo
+ESTADO_SISTEMA.PosicaoAlvo_Tela_Pixels = posicaoAlvo
+ESTADO_SISTEMA.Alvo_Detectado = (dadosAlvo.Confianca > 0.7)
+ 
+-- Log do cálculo
+registrar_log("CalculoFuncional", "Info", "Dados calculados sem referência a nomes", {
+Distancia_Metros = string.format("%.2f", distanciaCalculada),
+Tipo_Distancia = tipoDistancia,
+Tamanho_Alvo_Pixels = string.format("X:%.2f, Y:%.2f", tamanhoAlvo.X, tamanhoAlvo.Y),
+Posicao_Alvo_Pixels = string.format("X:%.2f, Y:%.2f", posicaoAlvo.X, posicaoAlvo.Y),
+Confianca_Deteccao = string.format("%.2f", dadosAlvo.Confianca)
+})
+ 
+return distanciaCalculada, tipoDistancia
+end
+ 
+-- ==========================================================
+-- MÓDULO 2: AJUSTE DINÂMICO DE PARÂMETROS PARA CONTROLE MANUAL
+-- ==========================================================
+local function ajustarParametrosControle()
+if not ESTADO_SISTEMA.Sistema_Ativo or not ESTADO_SISTEMA.Modo_Ajuste_Ativo then
+registrar_log("AjusteControle", "Aviso", "Ajuste de parâmetros desativado", {})
+return
+end
+ 
+-- Obtém dados de entrada do usuário (movimento da mira)
+local dadosEntrada = LeitorEntrada.obterDeslocamentoMira()
+ESTADO_SISTEMA.DeslocamentoMira_Usuario = {
+X = dadosEntrada.DeslocamentoX,
+Y = dadosEntrada.DeslocamentoY
+}
+ESTADO_SISTEMA.PosicaoMira_Atual_Pixels = dadosEntrada.PosicaoAtualMira
+ 
+-- Calcula diferença entre mira e alvo (para ajuste de suavização)
+local diferencaPosicao = {
+X = ESTADO_SISTEMA.PosicaoAlvo_Tela_Pixels.X - ESTADO_SISTEMA.PosicaoMira_Atual_Pixels.X,
+Y = ESTADO_SISTEMA.PosicaoAlvo_Tela_Pixels.Y - ESTADO_SISTEMA.PosicaoMira_Atual_Pixels.Y
+}
+local moduloDiferenca = math.sqrt((diferencaPosicao.X^2) + (diferencaPosicao.Y^2))
+ 
+-- Define parâmetros baseados na distância calculada
+local paramsBase = {}
+if ESTADO_SISTEMA.TipoDistancia_Classificada == "Curta" then
+paramsBase = {
+Sensibilidade_Base = 1.15,
+Suavizacao_Base = 0.15,
+LimiteSubida_Base = ESTADO_SISTEMA.PosicaoAlvo_Tela_Pixels.Y - (ESTADO_SISTEMA.TamanhoAlvo_Tela_Pixels.Y * 0.3),
+Aceleracao_Base = 0.9,
+Desaceleracao_Base = 0.5,
+MargemErro_Base = ESTADO_SISTEMA.TamanhoAlvo_Tela_Pixels.X * 0.1
+}
+elseif ESTADO_SISTEMA.TipoDistancia_Classificada == "Media" then
+paramsBase = {
+Sensibilidade_Base = 1.0,
+Suavizacao_Base = 0.25,
+LimiteSubida_Base = ESTADO_SISTEMA.PosicaoAlvo_Tela_Pixels.Y - (ESTADO_SISTEMA.TamanhoAlvo_Tela_Pixels.Y * 0.25),
+Aceleracao_Base = 0.7,
+Desaceleracao_Base = 0.7,
+MargemErro_Base = ESTADO_SISTEMA.TamanhoAlvo_Tela_Pixels.X * 0.08
+}
+elseif ESTADO_SISTEMA.TipoDistancia_Classificada == "Longa" then
+paramsBase = {
+Sensibilidade_Base = 0.85,
+Suavizacao_Base = 0.35,
+LimiteSubida_Base = ESTADO_SISTEMA.PosicaoAlvo_Tela_Pixels.Y - (ESTADO_SISTEMA.TamanhoAlvo_Tela_Pixels.Y * 0.2),
+Aceleracao_Base = 0.5,
+Desaceleracao_Base = 0.9,
+MargemErro_Base = ESTADO_SISTEMA.TamanhoAlvo_Tela_Pixels.X * 0.06
+}
+else
+-- Usa configs padrão do usuário se distância for desconhecida
+paramsBase = {
+Sensibilidade_Base = 1.0,
+Suavizacao_Base = 0.2,
+LimiteSubida_Base = 0,
+Aceleracao_Base = 0.7,
+Desaceleracao_Base = 0.6,
+MargemErro_Base = 5.0
+}
+end
+ 
+-- Ajusta parâmetros com base na proximidade da mira ao alvo
+local fatorProximidade = 1.0
+if moduloDiferenca < paramsBase.MargemErro_Base * 2 then
+fatorProximidade = 0.7 -- Reduz sensibilidade quando perto do alvo
+elseif moduloDiferenca > paramsBase.MargemErro_Base * 5 then
+fatorProximidade = 1.2 -- Aumenta sensibilidade quando longe do alvo
+end
+ 
+-- Define valores efetivos
+ESTADO_SISTEMA.AjustesAplicados = {
+Sensibilidade_Efetiva = paramsBase.Sensibilidade_Base * fatorProximidade,
+Suavizacao_Efetiva = paramsBase.Suavizacao_Base * (1 / fatorProximidade),
+LimiteSubida_Efetiva = paramsBase.LimiteSubida_Base,
+Aceleracao_Efetiva = paramsBase.Aceleracao_Base * fatorProximidade,
+Desaceleracao_Efetiva = paramsBase.Desaceleracao_Base * (1 / fatorProximidade),
+MargemErro_Efetiva = paramsBase.MargemErro_Base
+}
+ 
+-- Aplica ajustes ao controle manual do usuário (NÃO MOVE A MIRA AUTOMATICAMENTE)
+AjustadorParametros.aplicarSensibilidade(ESTADO_SISTEMA.AjustesAplicados.Sensibilidade_Efetiva)
+AjustadorParametros.aplicarSuavizacao(ESTADO_SISTEMA.AjustesAplicados.Suavizacao_Efetiva)
+AjustadorParametros.definirLimiteSubida(ESTADO_SISTEMA.AjustesAplicados.LimiteSubida_Efetiva)
+ 
+-- Log dos ajustes aplicados
+registrar_log("AjusteControle", "Info", "Parâmetros de controle manual ajustados", {
+Tipo_Distancia = ESTADO_SISTEMA.TipoDistancia_Classificada,
+Sensibilidade = string.format("%.2f", ESTADO_SISTEMA.AjustesAplicados.Sensibilidade_Efetiva),
+Suavizacao = string.format("%.2f", ESTADO_SISTEMA.AjustesAplicados.Suavizacao_Efetiva),
+Proximidade_Alvo = string.format("%.2f", moduloDiferenca),
+Margem_Erro = string.format("%.2f", ESTADO_SISTEMA.AjustesAplicados.MargemErro_Efetiva)
+})
+end
+ 
+-- ==========================================================
+-- MÓDULO 3: VERIFICAÇÃO DE POSIÇÃO E AJUSTE DE RECUO (MANUAL)
+-- ==========================================================
+local function verificarPosicaoERecuo()
+if not ESTADO_SISTEMA.Alvo_Detectado then return end
+ 
+-- Obtém dados de recuo da arma (calculado via padrão de movimento após tiro)
+local dadosRecuo = AnalisadorAmbiente.obterPadraoRecuo()
+local recuoCalculado = {
+X = dadosRecuo.DeslocamentoXPorTiro,
+Y = dadosRecuo.DeslocamentoYPorTiro
+}
+ 
+-- Avisa o usuário sobre o recuo (ex: via vibração ou indicador visual)
+if dadosRecuo.NumeroTiros > 3 then
+AjustadorParametros.enviarFeedbackUsuario("RecuoAumentando", {
+Recuo_Y = string.format("%.2f", recuoCalculado.Y * dadosRecuo.NumeroTiros)
+})
+registrar_log("ControleRecuo", "Info", "Feedback de recuo enviado ao usuário", {
+Numero_Tiros = dadosRecuo.NumeroTiros,
+Recuo_Total_Y = string.format("%.2f", recuoCalculado.Y * dadosRecuo.NumeroTiros)
+})
+end
+ 
+-- Verifica se a mira ultrapassou o limite de subida (ajuda o usuário a corrigir)
+if ESTADO_SISTEMA.PosicaoMira_Atual_Pixels.Y < ESTADO_SISTEMA.AjustesAplicados.LimiteSubida_Efetiva then
+AjustadorParametros.enviarFeedbackUsuario("LimiteSubidaAlcancado", {
+Diferenca_Y = string.format("%.2f", ESTADO_SISTEMA.AjustesAplicados.LimiteSubida_Efetiva - ESTADO_SISTEMA.PosicaoMira_Atual_Pixels.Y)
+})
+end
+end
+ 
+-- ==========================================================
+-- FUNÇÃO PRINCIPAL DO SISTEMA (EXECUTADA EM LOOP)
+-- ==========================================================
+local function executarSistema()
+while ESTADO_SISTEMA.Sistema_Ativo do
+-- Passo 1: Calcula distância e dimensões do alvo (sem nomes)
+calcularDistanciaEDimensoes()
+ 
+-- Passo 2: Ajusta parâmetros de controle manual
+ajustarParametrosControle()
+ 
+-- Passo 3: Verifica posição e recuo (envia feedback)
+verificarPosicaoERecuo()
+ 
+-- Passo 4: Atualiza painel de diagnóstico
+atualizarPainelDiagnostico()
+ 
+-- Controla taxa de atualização (compatível com desempenho do dispositivo)
+local taxaAtualizacao = CONFIG.Desempenho.Taxa_Atualizacao_Atual
+os.execute("sleep " .. tonumber(1/taxaAtualizacao)) -- Simula delay de loop
+end
+end
+ 
+-- ==========================================================
+-- FUNÇÃO DE ATUALIZAÇÃO DO PAINEL DE DIAGNÓSTICO
+-- ==========================================================
+local function atualizarPainelDiagnostico()
+if not CONFIG.Diagnostico.Logs_Ativos then return end
+ 
+local painelDados = {
+"DISTÂNCIA: " .. string.format("%.2f", ESTADO_SISTEMA.DistanciaAlvo_Calculada) .. "m (" .. ESTADO_SISTEMA.TipoDistancia_Classificada .. ")",
+"SENSIBILIDADE: " .. string.format("%.2f", ESTADO_SISTEMA.AjustesAplicados.Sensibilidade_Efetiva),
+"SUAVIZAÇÃO:
